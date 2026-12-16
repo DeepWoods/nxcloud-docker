@@ -2,10 +2,10 @@ FROM ubuntu:latest
 
 LABEL maintainer="Rob Asher"
 LABEL source="https://github.com/deepwoods/nxcloud-docker"
-LABEL release-date="2026-11-06"
-LABEL version="4.7.5.7"
+LABEL release-date="2026-12-16"
+LABEL version="4.7.6.1"
 
-ARG VERSION=4.7.5.7
+ARG VERSION=4.7.6.1
 
 # Vendor download hosts, tried in order; the first that has the file wins. The
 # vendor has moved its files three times (nxfilter.org/pub, then pub.nxfilter.org,
