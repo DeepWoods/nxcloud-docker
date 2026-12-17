@@ -7,7 +7,9 @@ on:
     # Safety net: re-check the vendor version every 6 hours in case a
     # dispatch was missed or its run failed. The script is idempotent, so a
     # run that finds nothing new commits nothing and builds nothing.
-    - cron: "23 */6 * * *"
+    # Offset 1 hour from nxfilter-docker (which runs at :23 past 00/06/12/18 UTC)
+    # so the two repos do not hit the vendor site at the same moment.
+    - cron: "23 1,7,13,19 * * *"
   workflow_dispatch:
 
 permissions:
@@ -21,6 +23,7 @@ concurrency:
 jobs:
   update-version:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -31,18 +34,36 @@ jobs:
 
       - name: Fetch Latest Version and Update Dockerfile
         run: |
-          # Fetch clean version string from the source endpoint.
-          # -f makes HTTP errors fail instead of returning an error page;
-          # the retry flags ride out short vendor-side hiccups.
-          NEW_VERSION=$(curl -fsSL --retry 5 --retry-delay 15 --retry-all-errors --max-time 30 "https://nxfilter.org/curnxc.php" | xargs)
-          CURRENT_DATE=$(date +'%Y-%m-%d')
+          VERSION_URL="https://nxfilter.org/curnxc.php"
+          MAX_ATTEMPTS=6
+          RETRY_SLEEP=30
 
-          # Sanity check: the whole string must look like a version (e.g. 4.7.6.1),
-          # not just start with a digit.
-          if [[ ! "$NEW_VERSION" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]; then
-            echo "Error: Failed to fetch valid version string from nxfilter.org (got: '${NEW_VERSION}')"
+          # The vendor site sometimes answers with a bot-verification page
+          # (HTTP 200 + HTML) instead of the version string. curl --retry does
+          # not catch that, so retry here until the body is a real version.
+          fetch_version() {
+            local attempt raw body
+            for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
+              raw=$(curl -fsSL --retry 3 --retry-delay 10 --retry-all-errors --max-time 30 "$VERSION_URL" 2>/dev/null) || raw=""
+              body=$(printf '%s' "$raw" | tr -d '[:space:]')
+              if [[ "$body" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]; then
+                printf '%s\n' "$body"
+                return 0
+              fi
+              echo "Attempt ${attempt}/${MAX_ATTEMPTS}: not a version string (got: '$(printf '%s' "$raw" | tr -s '[:space:]' ' ' | head -c 120)')" >&2
+              if [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
+                echo "Retrying in ${RETRY_SLEEP}s..." >&2
+                sleep "$RETRY_SLEEP"
+              fi
+            done
+            return 1
+          }
+
+          if ! NEW_VERSION=$(fetch_version); then
+            echo "Error: no valid version string from ${VERSION_URL} after ${MAX_ATTEMPTS} attempts"
             exit 1
           fi
+          CURRENT_DATE=$(date +'%Y-%m-%d')
 
           echo "Latest available version found: $NEW_VERSION"
 
